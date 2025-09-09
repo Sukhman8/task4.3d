@@ -1,0 +1,133 @@
+/* 
+  Arduino SAMD + DHT22 Example
+  - Uses timer interrupt (1 Hz)
+  - Button toggles LED1
+  - PIR toggles LED2
+  - Timer toggles LED3 every second
+  - DHT22 read every 2 seconds
+*/
+
+#include <SAMDTimerInterrupt.h>
+#include "DHT.h"
+
+// ------------------ Pin setup ------------------
+#define BUTTON_PIN 2
+#define PIR_PIN    3
+#define DHT_PIN    4
+#define LED1_PIN   8
+#define LED2_PIN   9
+#define LED3_PIN   10
+
+// ------------------ DHT setup ------------------
+#define DHTTYPE DHT22
+DHT dht(DHT_PIN, DHTTYPE);
+
+// ------------------ Timer setup ----------------
+SAMDTimer ITimer0(TIMER_TC3);
+
+// ------------------ Flags ----------------------
+volatile bool led1ToggleFlag = false;
+volatile bool led2ToggleFlag = false;
+volatile bool timerFlag      = false;
+
+// ------------------ LED states -----------------
+bool led1State = LOW;
+bool led2State = LOW;
+bool led3State = LOW;
+
+// ------------------ Timing vars ----------------
+unsigned long lastButtonTime = 0;
+unsigned long lastPirTime    = 0;
+unsigned long lastDHTRead    = 0;
+
+// ------------------ ISRs -----------------------
+void handleButton() { led1ToggleFlag = true; }
+void handlePIR()    { led2ToggleFlag = true; }
+void TimerHandler() { timerFlag = true; }
+
+// ------------------ Init system ----------------
+void initializeSystem() {
+  Serial.begin(115200);
+  delay(2000);
+
+  Serial.println("Starting program...");
+
+  pinMode(LED1_PIN, OUTPUT);
+  pinMode(LED2_PIN, OUTPUT);
+  pinMode(LED3_PIN, OUTPUT);
+
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  pinMode(PIR_PIN, INPUT);
+
+  dht.begin();
+  delay(2000);
+
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), handleButton, FALLING);
+  attachInterrupt(digitalPinToInterrupt(PIR_PIN), handlePIR, RISING);
+
+  if (ITimer0.attachInterruptInterval(1000000, TimerHandler)) {
+    Serial.println("Timer OK");
+  } else {
+    Serial.println("Timer FAILED");
+  }
+}
+
+// ------------------ Processing -----------------
+void processButton(unsigned long now) {
+  if (led1ToggleFlag && (now - lastButtonTime > 200)) {
+    led1ToggleFlag = false;
+    lastButtonTime = now;
+    led1State = !led1State;
+    digitalWrite(LED1_PIN, led1State);
+    Serial.println("Button -> LED1");
+  }
+}
+
+void processPIR(unsigned long now) {
+  if (led2ToggleFlag && (now - lastPirTime > 500)) {
+    led2ToggleFlag = false;
+    lastPirTime = now;
+    led2State = !led2State;
+    digitalWrite(LED2_PIN, led2State);
+    Serial.println("PIR -> LED2");
+  }
+}
+
+void attemptDHTRead(unsigned long now) {
+  if (now - lastDHTRead >= 2000) {
+    lastDHTRead = now;
+    float temp = dht.readTemperature();
+    float hum  = dht.readHumidity();
+
+    if (isnan(temp) || isnan(hum)) {
+      Serial.println("DHT read fail");
+    } else {
+      Serial.print("LED3 | Temp: ");
+      Serial.print(temp);
+      Serial.print(" C, Hum: ");
+      Serial.print(hum);
+      Serial.println(" %");
+    }
+  }
+}
+
+void processTimer(unsigned long now) {
+  if (timerFlag) {
+    timerFlag = false;
+    led3State = !led3State;
+    digitalWrite(LED3_PIN, led3State);
+    attemptDHTRead(now);
+  }
+}
+
+// ------------------ Main -----------------------
+void setup() { initializeSystem(); }
+
+void loop() {
+  unsigned long now = millis();
+  processButton(now);
+  processPIR(now);
+  processTimer(now);
+}
+
+
